@@ -1,8 +1,8 @@
 # NukeIt: Secure File Deletion Tool
 
-![SecureShredder Logo](https://via.placeholder.com/150/000000/FFFFFF?text=🔐+SecureShredder)
+![NukeIT Logo](https://via.placeholder.com/150/000000/FFFFFF?text=🔐+NukeIT)
 
-**SecureShredder** is a cross-platform, open-source application for securely deleting files using military-grade data sanitization methods. It ensures that deleted files cannot be recovered, even with advanced forensic tools.
+**NukeIT** is a cross-platform, open-source application for securely deleting files using military-grade data sanitization methods. It ensures that deleted files cannot be recovered, even with advanced forensic tools.
 
 ---
 
@@ -28,8 +28,8 @@
 ### Build from Source
 1. Clone the repository:
    ```bash
-   git clone https://github.com/yourusername/SecureShredder.git
-   cd SecureShredder
+   git clone https://github.com/yourusername/NukeIT.git
+   cd NukeIT
    ```
 2. Build the application:
    ```bash
@@ -52,7 +52,7 @@
 ## 🚀 Usage
 
 ### Step-by-Step Guide
-1. **Launch SecureShredder**:
+1. **Launch NukeIT**:
    Open the application. You will see a clean, modern UI.
 
 2. **Select a File**:
@@ -76,7 +76,7 @@
 
 ## 🔒 Security Details
 
-### How SecureShredder Works
+### How NukeIT Works
 1. **Overwriting**:
    - The selected file is overwritten with random data or specific patterns (depending on the method).
    - This prevents data recovery using file carving or forensic tools.
@@ -93,14 +93,14 @@
 ---
 
 ## ⚠️ Warnings
-- **Irreversible Action**: Files deleted with SecureShredder **cannot** be recovered.
+- **Irreversible Action**: Files deleted with NukeIT **cannot** be recovered.
 - **SSD/Flash Drives**: Due to wear-leveling, secure deletion may not be 100% effective on SSDs. For SSDs, use built-in secure erase commands (e.g., `ATA Secure Erase`).
 
 ---
 
 ## 📂 Project Structure
 ```
-SecureShredder/
+NukeIT/
 ├── src/
 │   ├── main.rs          # Main application logic
 │   ├── shred.rs         # Shredding algorithms
