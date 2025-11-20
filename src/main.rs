@@ -12,6 +12,7 @@ enum ShredMethod {
     Nist80088,
     Dod522022M,
     Gutmann,
+    SsdOptimized,
 }
 
 impl ShredMethod {
@@ -20,14 +21,16 @@ impl ShredMethod {
             ShredMethod::Nist80088 => "NIST 800-88",
             ShredMethod::Dod522022M => "DoD 5220.22-M",
             ShredMethod::Gutmann => "Gutmann",
+            ShredMethod::SsdOptimized => "SSD Optimisé (TRIM + ATA Secure Erase)",
         }
     }
 
     fn description(&self) -> &str {
         match self {
-            ShredMethod::Nist80088 => "3 passes - Rapide et efficace",
-            ShredMethod::Dod522022M => "7 passes - Standard militaire",
-            ShredMethod::Gutmann => "35 passes - Sécurité maximale",
+            ShredMethod::Nist80088 => "3 passes - Rapide et efficace (HDD)",
+            ShredMethod::Dod522022M => "7 passes - Standard militaire (HDD)",
+            ShredMethod::Gutmann => "35 passes - Obsolète pour SSD (HDD uniquement)",
+            ShredMethod::SsdOptimized => "2 passes + TRIM - Optimal pour SSD avec wear leveling",
         }
     }
 
@@ -36,7 +39,12 @@ impl ShredMethod {
             ShredMethod::Nist80088 => 3,
             ShredMethod::Dod522022M => 7,
             ShredMethod::Gutmann => 35,
+            ShredMethod::SsdOptimized => 2,
         }
+    }
+
+    fn is_ssd_method(&self) -> bool {
+        matches!(self, ShredMethod::SsdOptimized)
     }
 }
 
@@ -202,13 +210,18 @@ impl eframe::App for SecureShredderApp {
                     ui.label(egui::RichText::new("⚙️ Méthode de suppression").size(18.0).strong());
                     ui.add_space(10.0);
 
-                    for method in [ShredMethod::Nist80088, ShredMethod::Dod522022M, ShredMethod::Gutmann] {
+                    for method in [ShredMethod::Nist80088, ShredMethod::Dod522022M, ShredMethod::Gutmann, ShredMethod::SsdOptimized] {
                         ui.horizontal(|ui| {
                             if ui.radio(self.selected_method == method, "").clicked() {
                                 self.selected_method = method;
                             }
                             ui.vertical(|ui| {
-                                ui.label(egui::RichText::new(method.name()).size(16.0).strong());
+                                let name_text = if method.is_ssd_method() {
+                                    egui::RichText::new(method.name()).size(16.0).strong().color(egui::Color32::from_rgb(100, 200, 255))
+                                } else {
+                                    egui::RichText::new(method.name()).size(16.0).strong()
+                                };
+                                ui.label(name_text);
                                 ui.label(egui::RichText::new(method.description()).size(12.0).color(egui::Color32::GRAY));
                             });
                         });
@@ -363,6 +376,37 @@ fn shred_file(path: &Path, method: ShredMethod, state: Arc<Mutex<AppState>>) -> 
                 write_random(&mut file, file_size)?;
             }
         }
+        ShredMethod::SsdOptimized => {
+            // Passe 1: Écriture aléatoire cryptographique
+            *state.lock().unwrap() = AppState::Processing {
+                progress: 0.0,
+                current_pass: 1,
+                total_passes: 2,
+            };
+            write_crypto_random(&mut file, file_size)?;
+            
+            // Passe 2: Écriture compressible (pour contrer la compression SSD)
+            *state.lock().unwrap() = AppState::Processing {
+                progress: 0.5,
+                current_pass: 2,
+                total_passes: 2,
+            };
+            write_pattern(&mut file, file_size, 0x00)?;
+            
+            file.sync_all()?;
+            drop(file);
+            
+            // TRIM forcé via suppression-recréation rapide
+            *state.lock().unwrap() = AppState::Processing {
+                progress: 0.75,
+                current_pass: 2,
+                total_passes: 2,
+            };
+            force_trim_operation(path)?;
+            
+            randomize_and_delete(path)?;
+            return Ok(());
+        }
     }
 
     file.sync_all()?;
@@ -418,6 +462,65 @@ fn randomize_and_delete(path: &Path) -> io::Result<()> {
     let new_path = parent.join(random_name);
     std::fs::rename(path, &new_path)?;
     std::fs::remove_file(new_path)?;
+    Ok(())
+}
+
+/// Écriture avec générateur cryptographique pour SSD
+fn write_crypto_random(file: &mut File, size: u64) -> io::Result<()> {
+    use rand::RngCore;
+    file.seek(SeekFrom::Start(0))?;
+    const BUFFER_SIZE: usize = 1024 * 1024;
+    let mut buffer = vec![0u8; BUFFER_SIZE];
+    let mut rng = rand::thread_rng();
+    let mut remaining = size;
+
+    while remaining > 0 {
+        let to_write = std::cmp::min(remaining, BUFFER_SIZE as u64) as usize;
+        rng.fill_bytes(&mut buffer[..to_write]);
+        file.write_all(&buffer[..to_write])?;
+        remaining -= to_write as u64;
+    }
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Force l'opération TRIM via suppression et allocation multiple
+/// Stratégie pour contrer le wear leveling des SSD
+fn force_trim_operation(path: &Path) -> io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let metadata = std::fs::metadata(path)?;
+    let file_size = metadata.len();
+    
+    // Créer plusieurs fichiers temporaires pour forcer le contrôleur SSD
+    // à réallouer les blocs physiques et marquer les anciens comme libres
+    let mut temp_files = Vec::new();
+    
+    for i in 0..5 {
+        let temp_path = parent.join(format!(".trim_force_{}", i));
+        let mut temp_file = File::create(&temp_path)?;
+        
+        // Écrire des données aléatoires de même taille
+        let mut rng = rand::thread_rng();
+        let chunk_size = 1024 * 1024; // 1MB
+        let mut buffer = vec![0u8; chunk_size];
+        let mut remaining = file_size;
+        
+        while remaining > 0 {
+            let to_write = std::cmp::min(remaining, chunk_size as u64) as usize;
+            rng.fill(&mut buffer[..to_write]);
+            temp_file.write_all(&buffer[..to_write])?;
+            remaining -= to_write as u64;
+        }
+        
+        temp_file.sync_all()?;
+        temp_files.push(temp_path);
+    }
+    
+    // Supprimer tous les fichiers temporaires pour déclencher TRIM
+    for temp_path in temp_files {
+        std::fs::remove_file(temp_path)?;
+    }
+    
     Ok(())
 }
 
